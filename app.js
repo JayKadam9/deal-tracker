@@ -3,6 +3,7 @@
 
   const DATA_URL = "data/deals.json";
   const MIN_REVIEWS = 20;
+  const SUSPICIOUS_PCT = 80;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -13,6 +14,8 @@
     sort: $("sort"),
     search: $("search"),
     hideFew: $("hide-few"),
+    hideSus: $("hide-sus"),
+    groupVariants: $("group-variants"),
     reset: $("reset"),
     status: $("status"),
     error: $("error"),
@@ -70,11 +73,34 @@
     }));
   }
 
-  function productCell(deal) {
-    if (deal.url) {
-      return `<a class="product-link" href="${escapeHtml(deal.url)}" rel="noopener noreferrer" target="_blank">${escapeHtml(deal.name)}</a>`;
+  // Collapse listings with the same name in the same category (usually
+  // size/colour variants) into the one with the biggest drop.
+  function groupVariants(items) {
+    const best = new Map();
+    for (const deal of items) {
+      const key = `${deal.category}|${deal.name.trim().toLowerCase()}`;
+      const cur = best.get(key);
+      if (!cur) {
+        best.set(key, { ...deal, variants: 1 });
+      } else {
+        cur.variants += 1;
+        if (deal.pct > cur.pct) Object.assign(cur, deal, { variants: cur.variants });
+      }
     }
-    return `<span class="no-asin">${escapeHtml(deal.name)} <em>(no ASIN)</em></span>`;
+    return Array.from(best.values());
+  }
+
+  function productCell(deal) {
+    const badge = deal.variants > 1
+      ? ` <span class="variants" title="Best of ${deal.variants} listings with this name">×${deal.variants}</span>`
+      : "";
+    const warn = deal.pct >= SUSPICIOUS_PCT
+      ? ` <span class="sus" title="Drop of ${SUSPICIOUS_PCT}% or more may come from an inflated average">check avg</span>`
+      : "";
+    if (deal.url) {
+      return `<a class="product-link" href="${escapeHtml(deal.url)}" rel="noopener noreferrer" target="_blank">${escapeHtml(deal.name)}</a>${badge}${warn}`;
+    }
+    return `<span class="no-asin">${escapeHtml(deal.name)} <em>(no ASIN)</em></span>${badge}${warn}`;
   }
 
   function reviewsCell(deal) {
@@ -153,15 +179,17 @@
 
   function apply(state) {
     const q = state.query.trim().toLowerCase();
-    const rows = state.items.filter((deal) => {
+    let rows = state.items.filter((deal) => {
       if (state.category !== "all" && deal.category !== state.category) return false;
       if (state.hideFew && deal.reviews < MIN_REVIEWS) return false;
+      if (state.hideSus && deal.pct >= SUSPICIOUS_PCT) return false;
       if (q) {
         const hay = `${deal.name} ${deal.subcategory || ""} ${deal.brand || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
+    if (state.groupVariants) rows = groupVariants(rows);
     const sorted = sortDeals(rows, state.sort);
     const names = state.category === "all" ? state.order : [state.category];
     const groups = names
@@ -227,16 +255,41 @@
     renderBars(order, counts);
     fillCategorySelect(order, counts, items.length);
 
+    const params = new URLSearchParams(location.search);
     const state = {
       items,
       order,
-      category: "all",
-      sort: "drop",
-      query: "",
-      hideFew: false,
+      category: order.includes(params.get("cat")) ? params.get("cat") : "all",
+      sort: ["drop", "priceLow", "priceHigh", "rating", "reviews"].includes(params.get("sort")) ? params.get("sort") : "drop",
+      query: params.get("q") || "",
+      hideFew: params.get("few") === "1",
+      hideSus: params.get("sus") !== "0",
+      groupVariants: params.get("grp") !== "0",
     };
+    els.category.value = state.category;
+    els.sort.value = state.sort;
+    els.search.value = state.query;
+    els.hideFew.checked = state.hideFew;
+    els.hideSus.checked = state.hideSus;
+    els.groupVariants.checked = state.groupVariants;
 
-    const redraw = () => apply(state);
+    const saveUrl = () => {
+      const p = new URLSearchParams();
+      if (state.category !== "all") p.set("cat", state.category);
+      if (state.sort !== "drop") p.set("sort", state.sort);
+      if (state.query.trim()) p.set("q", state.query.trim());
+      if (state.hideFew) p.set("few", "1");
+      if (!state.hideSus) p.set("sus", "0");
+      if (!state.groupVariants) p.set("grp", "0");
+      const qs = p.toString();
+      try {
+        history.replaceState(null, "", location.pathname + (qs ? "?" + qs : ""));
+      } catch (e) { /* ignore */ }
+    };
+    const redraw = () => {
+      apply(state);
+      saveUrl();
+    };
     els.category.addEventListener("change", () => {
       state.category = els.category.value;
       redraw();
@@ -257,15 +310,27 @@
       state.hideFew = els.hideFew.checked;
       redraw();
     });
+    els.hideSus.addEventListener("change", () => {
+      state.hideSus = els.hideSus.checked;
+      redraw();
+    });
+    els.groupVariants.addEventListener("change", () => {
+      state.groupVariants = els.groupVariants.checked;
+      redraw();
+    });
     els.reset.addEventListener("click", () => {
       state.category = "all";
       state.sort = "drop";
       state.query = "";
       state.hideFew = false;
+      state.hideSus = true;
+      state.groupVariants = true;
       els.category.value = "all";
       els.sort.value = "drop";
       els.search.value = "";
       els.hideFew.checked = false;
+      els.hideSus.checked = true;
+      els.groupVariants.checked = true;
       redraw();
     });
     els.bars.addEventListener("click", (event) => {

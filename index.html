@@ -35,8 +35,9 @@
         <p class="lede">
           In-stock Amazon.in deals that cost at least ₹1,000, sit at least
           10% below BuyHatke’s historical average, and are rated 4.0 or
-          higher. Unrated products are left out. The same product appears
-          only once.
+          higher. Unrated products are left out. Each ASIN appears once;
+          size and colour variants of the same product can be combined
+          below.
         </p>
         <p class="note" id="avg-note">
           The average is BuyHatke’s history average, not a strict 30-day
@@ -85,6 +86,14 @@
           <label class="toggle">
             <input type="checkbox" id="hide-few" />
             <span>Hide items with fewer than 20 reviews</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="hide-sus" checked />
+            <span>Hide suspicious drops (80% or more)</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="group-variants" checked />
+            <span>Combine size and colour variants</span>
           </label>
           <button type="button" class="reset" id="reset">Reset filters</button>
         </div>

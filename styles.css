@@ -401,3 +401,23 @@ table.deals tbody tr:hover { background: #faf6ef; }
   color: var(--muted);
   text-align: center;
 }
+
+.variants,
+.sus {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.variants {
+  background: #e7e0d2;
+  color: #44403c;
+}
+.sus {
+  background: #fde8e1;
+  color: #9a3412;
+}
