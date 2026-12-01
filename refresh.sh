@@ -1,5 +1,5 @@
 #!/bin/bash
-cd /Users/jaykadam/Desktop/buildwithjay/deal-tracker || exit 1
+cd /Users/jaykadam/Developer/deal-tracker || exit 1
 git pull --rebase -q
 /usr/bin/python3 scripts/fetch_deals.py --out data/deals.json || exit 1
 git add data/deals.json
