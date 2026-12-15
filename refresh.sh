@@ -1,6 +1,40 @@
 #!/bin/bash
-cd /Users/jaykadam/Developer/deal-tracker || exit 1
-git pull --rebase -q
-/usr/bin/python3 scripts/fetch_deals.py --out data/deals.json || exit 1
+# Fetch fresh deals on this Mac and push them to GitHub.
+# Safe to run as often as you like: it does nothing if today's data is in.
+#   ./refresh.sh          normal run
+#   ./refresh.sh --force  fetch even if already fresh today
+cd "$(dirname "$0")" || exit 1
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+exec >> refresh.log 2>&1
+echo "== $(date '+%F %T') =="
+[ "$(wc -l < refresh.log)" -gt 2000 ] && tail -n 500 refresh.log > refresh.log.tmp && mv refresh.log.tmp refresh.log
+
+# One run at a time.
+LOCK=/tmp/deal-tracker-refresh.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+  [ -n "$(find "$LOCK" -maxdepth 0 -mmin +90)" ] && rmdir "$LOCK" && mkdir "$LOCK" || { echo "already running"; exit 0; }
+fi
+trap 'rmdir "$LOCK"' EXIT
+
+git pull --rebase --autostash -q || { echo "git pull failed"; exit 1; }
+
+if [ "$1" != "--force" ] && python3 - <<'PY'
+import json, sys
+from datetime import datetime, timedelta, timezone
+ist = timezone(timedelta(hours=5, minutes=30))
+try:
+    m = json.load(open("data/deals.json"))["meta"]
+    d = datetime.fromisoformat(m["fetched_at_iso"]).astimezone(ist).date()
+    sys.exit(0 if d == datetime.now(ist).date() else 1)
+except Exception:
+    sys.exit(1)
+PY
+then echo "already fresh today"; exit 0; fi
+
+python3 scripts/fetch_deals.py --out data/deals.json || { echo "fetch failed"; exit 1; }
+
 git add data/deals.json
-git commit -qm "Daily deals refresh $(date '+%d %b %Y')" && git push -q
+git diff --cached --quiet && { echo "no change"; exit 0; }
+git commit -qm "Daily deals refresh $(date '+%d %b %Y')"
+git push -q || { git pull --rebase -q && git push -q; } || { echo "push failed"; exit 1; }
+echo "done"

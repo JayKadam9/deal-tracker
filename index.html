@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="Daily Amazon.in deals that are at least 10% below BuyHatke's historical average, rated 4.0 or higher, grouped by category."
+      content="Daily price-drop deals from Indian stores, at least 10% below BuyHatke's historical average, grouped by category."
     />
-    <title>Amazon.in price-drop deals</title>
+    <title>Price-drop deals</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -22,7 +22,7 @@
     <header class="site-header">
       <div class="wrap header-inner">
         <div>
-          <p class="eyebrow">Amazon.in · BuyHatke price history</p>
+          <p class="eyebrow" id="eyebrow">BuyHatke price history</p>
           <h1>Price-drop deals</h1>
         </div>
         <p class="fetched" id="fetched-at">Loading…</p>
@@ -30,15 +30,10 @@
     </header>
 
     <main class="wrap">
+      <p class="stale" id="stale" role="status" hidden></p>
       <section class="intro" aria-labelledby="intro-heading">
         <h2 id="intro-heading" class="visually-hidden">About this list</h2>
-        <p class="lede">
-          In-stock Amazon.in deals that cost at least ₹1,000, sit at least
-          10% below BuyHatke’s historical average, and are rated 4.0 or
-          higher. Unrated products are left out. Each ASIN appears once;
-          size and colour variants of the same product can be combined
-          below.
-        </p>
+        <p class="lede" id="lede"></p>
         <p class="note" id="avg-note">
           The average is BuyHatke’s history average, not a strict 30-day
           mean. A drop of 80% or more can come from an inflated average
@@ -58,6 +53,10 @@
 
       <section class="filters" aria-label="Filters" id="filters">
         <div class="filters-grid">
+          <label class="field" id="store-field" hidden>
+            <span>Store</span>
+            <select id="store"></select>
+          </label>
           <label class="field">
             <span>Category</span>
             <select id="category"></select>
@@ -111,9 +110,9 @@
     <footer class="site-footer">
       <div class="wrap">
         <p>
-          Prices and averages come from BuyHatke’s public Amazon.in deals
-          feed. Product links go to Amazon.in. This is an independent
-          tracker, not affiliated with Amazon or BuyHatke.
+          Prices and averages come from BuyHatke’s public deals feed. Product
+          links go to the store. This is an independent tracker, not
+          affiliated with Amazon, Myntra or BuyHatke.
         </p>
       </div>
     </footer>

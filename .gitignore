@@ -5,3 +5,5 @@ __pycache__/
 .vscode/
 _site/
 *.json.tmp
+refresh.log
+refresh.log.tmp

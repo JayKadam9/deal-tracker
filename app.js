@@ -8,6 +8,11 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     fetched: $("fetched-at"),
+    stale: $("stale"),
+    store: $("store"),
+    storeField: $("store-field"),
+    eyebrow: $("eyebrow"),
+    lede: $("lede"),
     metrics: $("metrics"),
     bars: $("bars"),
     category: $("category"),
@@ -50,8 +55,10 @@
     copy.sort((a, b) => {
       if (sort === "priceLow") return a.price - b.price || b.pct - a.pct;
       if (sort === "priceHigh") return b.price - a.price || b.pct - a.pct;
-      if (sort === "rating") return b.rating - a.rating || b.reviews - a.reviews;
-      if (sort === "reviews") return b.reviews - a.reviews || b.rating - a.rating;
+      const ra = a.rating ?? -1;
+      const rb = b.rating ?? -1;
+      if (sort === "rating") return rb - ra || b.reviews - a.reviews;
+      if (sort === "reviews") return b.reviews - a.reviews || rb - ra;
       return b.pct - a.pct || a.price - b.price;
     });
     return copy;
@@ -60,16 +67,16 @@
   function normalizeItems(rawItems) {
     return (rawItems || []).map((item) => ({
       name: item.name || "",
-      asin: item.asin || null,
       price: Number(item.current_price_inr),
       avg: Number(item.buyhatke_avg_inr),
       pct: Number(item.percent_below_avg),
-      rating: Number(item.rating),
+      store: item.store || "amazon",
+      rating: item.rating == null || item.rating === "" ? null : Number(item.rating),
       reviews: Number(item.rating_count || 0),
       category: item.category || "Other",
       subcategory: item.subcategory || null,
       brand: item.brand || null,
-      url: item.amazon_url || (item.asin ? "https://www.amazon.in/dp/" + item.asin : null),
+      url: item.url || item.amazon_url || (item.asin ? "https://www.amazon.in/dp/" + item.asin : null),
     }));
   }
 
@@ -105,6 +112,7 @@
 
   function reviewsCell(deal) {
     const count = formatCount(deal.reviews);
+    if (deal.rating == null) return "";
     if (deal.reviews < MIN_REVIEWS) {
       return `${count} <span class="few">few reviews</span>`;
     }
@@ -120,7 +128,7 @@
           <td class="num" data-label="Price">₹${inr(deal.price)}</td>
           <td class="num" data-label="Avg">₹${inr(deal.avg)}</td>
           <td class="num" data-label="% below"><span class="drop">${deal.pct.toFixed(1)}%</span></td>
-          <td class="num rating" data-label="Rating">${deal.rating.toFixed(1)} <span class="star">★</span></td>
+          <td class="num rating" data-label="Rating">${deal.rating == null ? "n/a" : `${deal.rating.toFixed(1)} <span class="star">★</span>`}</td>
           <td class="num" data-label="Reviews">${reviewsCell(deal)}</td>
         </tr>`
       )
@@ -141,10 +149,17 @@
     </table></div>`;
   }
 
-  function renderMetrics(meta, items) {
-    const few = meta.few_reviews_under_20 ?? items.filter((d) => d.reviews < MIN_REVIEWS).length;
-    const other = (meta.category_counts && meta.category_counts.Other) || 0;
-    const cats = Object.keys(meta.category_counts || {}).length;
+  function countBy(items) {
+    return items.reduce((acc, d) => {
+      acc[d.category] = (acc[d.category] || 0) + 1;
+      return acc;
+    }, {});
+  }
+
+  function renderMetrics(items, counts) {
+    const few = items.filter((d) => d.rating != null && d.reviews < MIN_REVIEWS).length;
+    const other = counts.Other || 0;
+    const cats = Object.keys(counts).length;
     const rows = [
       [formatCount(items.length), "Qualifying deals"],
       [formatCount(cats), "Categories"],
@@ -181,7 +196,7 @@
     const q = state.query.trim().toLowerCase();
     let rows = state.items.filter((deal) => {
       if (state.category !== "all" && deal.category !== state.category) return false;
-      if (state.hideFew && deal.reviews < MIN_REVIEWS) return false;
+      if (state.hideFew && deal.rating != null && deal.reviews < MIN_REVIEWS) return false;
       if (state.hideSus && deal.pct >= SUSPICIOUS_PCT) return false;
       if (q) {
         const hay = `${deal.name} ${deal.subcategory || ""} ${deal.brand || ""}`.toLowerCase();
@@ -215,58 +230,137 @@
     }
 
     const hiddenFew = state.hideFew
-      ? state.items.filter((d) => d.reviews < MIN_REVIEWS && (state.category === "all" || d.category === state.category)).length
+      ? state.items.filter((d) => d.rating != null && d.reviews < MIN_REVIEWS && (state.category === "all" || d.category === state.category)).length
       : 0;
     els.status.textContent = `${formatCount(sorted.length)} shown${
       hiddenFew && state.hideFew ? ` · ${formatCount(hiddenFew)} hidden for few reviews` : ""
-    }. Product names link to Amazon.in.`;
+    }. Product names link to the store.`;
+  }
+
+  async function loadData() {
+    // Two tries: a flaky connection or a half-finished Pages deploy often
+    // clears on the second request.
+    let lastErr;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(`${DATA_URL}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`Could not load ${DATA_URL} (${res.status})`);
+        const payload = await res.json();
+        if (!payload || !Array.isArray(payload.items)) throw new Error("Deals file has no items list");
+        return payload;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+    throw lastErr;
+  }
+
+  // "2026-12-10 09:37 AM IST" or an ISO string, to a Date (or null).
+  function parseFetched(meta) {
+    if (meta.fetched_at_iso) {
+      const d = new Date(meta.fetched_at_iso);
+      if (!isNaN(d)) return d;
+    }
+    const m = /^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2}) (AM|PM)/.exec(meta.fetched_at || "");
+    if (!m) return null;
+    let h = Number(m[2]) % 12;
+    if (m[4] === "PM") h += 12;
+    const d = new Date(`${m[1]}T${String(h).padStart(2, "0")}:${m[3]}:00+05:30`);
+    return isNaN(d) ? null : d;
+  }
+
+  function showStaleness(meta, storeKey, storeNames) {
+    const msgs = [];
+    const when = parseFetched(meta);
+    if (when) {
+      const days = Math.floor((Date.now() - when.getTime()) / 86400000);
+      if (days >= 2) msgs.push(`This list was last refreshed ${days} days ago, so prices may have changed.`);
+    }
+    const info = (meta.stores || {})[storeKey];
+    if (info && info.status === "stale") {
+      msgs.push(`${storeNames[storeKey] || storeKey} could not be refreshed in the latest run, so these are older deals.`);
+    }
+    els.stale.hidden = msgs.length === 0;
+    els.stale.textContent = msgs.join(" ");
   }
 
   async function init() {
     let payload;
     try {
-      const res = await fetch(DATA_URL, { cache: "no-cache" });
-      if (!res.ok) throw new Error(`Could not load ${DATA_URL} (${res.status})`);
-      payload = await res.json();
+      payload = await loadData();
     } catch (err) {
       els.fetched.textContent = "Could not load deals";
       els.error.hidden = false;
       els.error.textContent =
-        "The deals list could not be loaded. If you opened this file directly, serve the folder with a local web server (for example: python3 -m http.server) so data/deals.json can be fetched.";
+        "The deals list could not be loaded. Try again in a minute. If you opened this file directly, serve the folder with a local web server (for example: python3 -m http.server) so data/deals.json can be fetched.";
       console.error(err);
       return;
     }
 
     const meta = payload.meta || {};
-    const items = normalizeItems(payload.items);
-    const counts = meta.category_counts || items.reduce((acc, d) => {
-      acc[d.category] = (acc[d.category] || 0) + 1;
-      return acc;
-    }, {});
-    const order = categoryOrder(counts);
+    const allItems = normalizeItems(payload.items);
+    const storeNames = {};
+    for (const [key, info] of Object.entries(meta.stores || {})) storeNames[key] = info.name || key;
+    const storeKeys = Array.from(new Set(allItems.map((d) => d.store)));
+    for (const key of storeKeys) storeNames[key] = storeNames[key] || (key === "amazon" ? "Amazon.in" : key);
+    // Biggest store first.
+    storeKeys.sort((a, b) => allItems.filter((d) => d.store === b).length - allItems.filter((d) => d.store === a).length);
 
-    const when = meta.fetched_at || "";
     const zone = meta.timezone || "Asia/Calcutta";
+    const when = meta.fetched_at || "";
     els.fetched.textContent = when
       ? `Updated ${when}${/IST|Asia\/Calcutta/.test(when) ? "" : ` (${zone})`}`
       : `Updated time unavailable (${zone})`;
 
-    renderMetrics(meta, items);
-    renderBars(order, counts);
-    fillCategorySelect(order, counts, items.length);
-
     const params = new URLSearchParams(location.search);
     const state = {
-      items,
-      order,
-      category: order.includes(params.get("cat")) ? params.get("cat") : "all",
+      store: storeKeys.includes(params.get("store")) ? params.get("store") : storeKeys[0] || "amazon",
+      items: [],
+      order: [],
+      category: "all",
       sort: ["drop", "priceLow", "priceHigh", "rating", "reviews"].includes(params.get("sort")) ? params.get("sort") : "drop",
       query: params.get("q") || "",
       hideFew: params.get("few") === "1",
       hideSus: params.get("sus") !== "0",
       groupVariants: params.get("grp") !== "0",
     };
-    els.category.value = state.category;
+
+    els.store.innerHTML = storeKeys
+      .map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(storeNames[k])} (${formatCount(allItems.filter((d) => d.store === k).length)})</option>`)
+      .join("");
+    els.storeField.hidden = storeKeys.length < 2;
+
+    // Rebuild everything that depends on which store is selected.
+    const loadStore = (wantedCategory) => {
+      state.items = allItems.filter((d) => d.store === state.store);
+      const counts = countBy(state.items);
+      state.order = categoryOrder(counts);
+      state.category = state.order.includes(wantedCategory) ? wantedCategory : "all";
+      const name = storeNames[state.store] || state.store;
+      document.title = `${name} price-drop deals`;
+      els.eyebrow.textContent = `${name} · BuyHatke price history`;
+      let info = ((meta.stores || {})[state.store] || {}).rules;
+      if (!info && state.store === "amazon") info = { min_price_inr: 1000, min_percent_below_avg: 10, min_rating: 4 };
+      info = info || {};
+      const parts = [];
+      if (info.min_price_inr) parts.push(`cost at least ₹${inr(info.min_price_inr)}`);
+      parts.push(`sit at least ${info.min_percent_below_avg || 10}% below BuyHatke’s historical average`);
+      if (info.min_rating) parts.push(`are rated ${Number(info.min_rating).toFixed(1)} or higher`);
+      const joined = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts[0];
+      els.lede.textContent =
+        `In-stock ${name} deals that ${joined}.` +
+        (info.min_rating ? " Unrated products are left out." : " Ratings are shown when BuyHatke has them.") +
+        " Each product appears once; size and colour variants can be combined below.";
+      renderMetrics(state.items, counts);
+      renderBars(state.order, counts);
+      fillCategorySelect(state.order, counts, state.items.length);
+      els.category.value = state.category;
+      showStaleness(meta, state.store, storeNames);
+    };
+
+    loadStore(params.get("cat"));
+    els.store.value = state.store;
     els.sort.value = state.sort;
     els.search.value = state.query;
     els.hideFew.checked = state.hideFew;
@@ -275,6 +369,7 @@
 
     const saveUrl = () => {
       const p = new URLSearchParams();
+      if (state.store !== storeKeys[0]) p.set("store", state.store);
       if (state.category !== "all") p.set("cat", state.category);
       if (state.sort !== "drop") p.set("sort", state.sort);
       if (state.query.trim()) p.set("q", state.query.trim());
@@ -290,6 +385,11 @@
       apply(state);
       saveUrl();
     };
+    els.store.addEventListener("change", () => {
+      state.store = els.store.value;
+      loadStore("all");
+      redraw();
+    });
     els.category.addEventListener("change", () => {
       state.category = els.category.value;
       redraw();

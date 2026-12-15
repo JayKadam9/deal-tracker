@@ -1,0 +1,13 @@
+{
+  "_help": "Add or switch on stores here. Run: python3 scripts/fetch_deals.py --discover, find the pos number whose products are from the store, put it in 'pos', set enabled to true.",
+  "myntra": {
+    "name": "Myntra",
+    "enabled": false,
+    "pos": null,
+    "pid_re": "^[0-9]{5,12}$",
+    "url": "https://www.myntra.com/{pid}",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false
+  }
+}

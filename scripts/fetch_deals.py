@@ -6,6 +6,10 @@ library. If the fetch fails or returns too few qualifying items, exits
 non-zero and leaves any existing deals.json untouched so the site can keep
 serving the last good list.
 
+Stores are listed in STORES below (Amazon.in is on by default; Myntra and
+others are switched on with scripts/stores.json, see README). Each store is
+fetched on its own, so one store failing never wipes out another.
+
 Source: BuyHatke's public deals JSON (the same feed behind buyhatke.com/deals).
 No login, cookies, or API keys are required.
 
@@ -39,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import tempfile
@@ -55,20 +60,36 @@ UA = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
-BASE = "https://buyhatke.com"
+BASE = os.environ.get("BUYHATKE_BASE", "https://buyhatke.com")
 DEALS_URL = f"{BASE}/api/bbd-deals"
 CATS_URL = f"{BASE}/api/getDealsCategories"
 AMAZON_POS = 63
-ASIN_RE = re.compile(r"^B[0-9A-Z]{9}$")
+STORES_FILE = Path(__file__).resolve().parent / "stores.json"
 
-MIN_PRICE = 1000.0
+# Built-in store settings. scripts/stores.json can add stores or override
+# any key here (for example to turn Myntra on once its BuyHatke "pos" id is
+# known). "pid_re" checks the product id, "url" turns it into a product link.
+STORES: dict[str, dict] = {
+    "amazon": {
+        "name": "Amazon.in",
+        "enabled": True,
+        "pos": AMAZON_POS,
+        "pid_re": r"^[A-Z0-9]{10}$",  # ASINs and 10-char ISBNs (books)
+        "url": "https://www.amazon.in/dp/{pid}",
+        "min_price": 1000.0,
+        "min_pct": 10.0,
+        "min_rating": 4.0,
+        "require_rating": True,
+    },
+}
+
 MIN_PCT = 10.0
-MIN_RATING = 4.0
 DEFAULT_MAX_PAGES_ALL = 150
 DEFAULT_MAX_PAGES_CAT = 80
 DEFAULT_SLEEP = 0.5
 DEFAULT_MIN_ITEMS = 100
 DEFAULT_RETRIES = 3
+MAX_CONSECUTIVE_PAGE_ERRORS = 3  # then give up on that one feed only
 RETRY_STATUSES = {403, 408, 425, 429, 500, 502, 503, 504}
 
 # Narrower first. When a product appears in more than one category feed,
@@ -177,37 +198,6 @@ def http_get_json(url: str, timeout: int = 25, retries: int = DEFAULT_RETRIES) -
     raise FetchError(f"Failed to fetch {url}: {last_err}")
 
 
-def fetch_deals_page(page: int, cat_ids: list[int] | None = None) -> list[dict]:
-    params: dict[str, str] = {
-        "sortBy": "perc",
-        "sortType": "DESC",
-        "type": "0",
-        "page": str(page),
-        "country": "India",
-        "countryCode": "IN",
-        "posList": json.dumps([AMAZON_POS], separators=(",", ":")),
-    }
-    if cat_ids:
-        params["catId"] = json.dumps(cat_ids, separators=(",", ":"))
-    url = DEALS_URL + "?" + urllib.parse.urlencode(params)
-    payload = http_get_json(url)
-    if payload.get("status") != 1:
-        raise FetchError(
-            f"BuyHatke returned status={payload.get('status')} "
-            f"msg={payload.get('msg')!r} for {url}"
-        )
-    data = payload.get("data") or []
-    if not isinstance(data, list):
-        raise FetchError(f"Unexpected deals payload shape: {type(data)}")
-    return data
-
-
-def amazon_url(pid: str) -> str | None:
-    if ASIN_RE.match(pid or ""):
-        return f"https://www.amazon.in/dp/{pid}"
-    return None
-
-
 def percent_below(price: float, avg: float) -> float | None:
     if not avg or avg <= 0:
         return None
@@ -283,65 +273,6 @@ def extract_subcategory(prod: str, prod_search: str, brand: str | None) -> str |
     return rest
 
 
-def normalize(row: dict) -> dict | None:
-    try:
-        price = float(row["price"])
-        avg = float(row["avg"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    pct = percent_below(price, avg)
-    if pct is None:
-        return None
-    pid = str(row.get("PID") or "")
-    rating, rating_count, rating_found = parse_rating(row)
-    brand_raw = row.get("brand") or None
-    if isinstance(brand_raw, str):
-        brand_raw = brand_raw.strip() or None
-        if brand_raw and brand_raw.lower() in FAKE_BRANDS:
-            brand_raw = None
-    name = row.get("prod") or ""
-    prod_search = row.get("prodSearch") or ""
-    return {
-        "name": name,
-        "asin": pid if ASIN_RE.match(pid) else None,
-        "pid": pid,
-        "current_price_inr": round(price, 2),
-        "buyhatke_avg_inr": round(avg, 2),
-        "percent_below_avg": round(pct, 1),
-        "in_stock": row.get("oos") == 0,
-        "rating": rating,
-        "rating_count": rating_count,
-        "rating_found": rating_found,
-        "brand": brand_raw,
-        "subcategory": extract_subcategory(name, prod_search, row.get("brand")),
-        "amazon_url": amazon_url(pid),
-        "page_perc": row.get("perc"),
-    }
-
-
-def qualifies(item: dict, counts: Counter) -> bool:
-    if not item or not item["in_stock"]:
-        counts["oos_or_bad"] += 1
-        return False
-    if item["percent_below_avg"] < MIN_PCT:
-        counts["low_pct"] += 1
-        return False
-    if item["current_price_inr"] < MIN_PRICE:
-        counts["low_price"] += 1
-        return False
-    if not item["rating_found"] or item["rating"] is None:
-        counts["no_rating"] += 1
-        return False
-    if item["rating"] < MIN_RATING:
-        counts["low_rating"] += 1
-        return False
-    return True
-
-
-def item_key(item: dict) -> str:
-    return str(item.get("asin") or item.get("pid") or "")
-
-
 def page_perc_range(rows: list[dict]) -> tuple[float | None, float | None]:
     percs = []
     for row in rows:
@@ -359,6 +290,14 @@ def page_perc_range(rows: list[dict]) -> tuple[float | None, float | None]:
     if not percs:
         return None, None
     return max(percs), min(percs)
+
+
+def pick_category(names: list[str]) -> str:
+    if not names:
+        return "Other"
+    unique = list(dict.fromkeys(names))
+    unique.sort(key=lambda n: (SPECIFICITY_INDEX.get(n, 1000), n))
+    return unique[0]
 
 
 def load_top_categories() -> list[dict]:
@@ -396,14 +335,149 @@ def load_top_categories() -> list[dict]:
     return tops
 
 
+def load_stores(only: list[str] | None = None) -> dict[str, dict]:
+    """Built-in STORES plus anything in scripts/stores.json, enabled ones only."""
+    stores = {k: dict(v) for k, v in STORES.items()}
+    if STORES_FILE.exists():
+        try:
+            extra = json.loads(STORES_FILE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            raise FetchError(f"Could not read {STORES_FILE}: {e}") from e
+        for key, conf in extra.items():
+            if key.startswith("_") or not isinstance(conf, dict):
+                continue  # "_help" style comment keys
+            stores.setdefault(key, {}).update(conf)
+    for key, conf in stores.items():
+        conf.setdefault("name", key.title())
+        conf.setdefault("enabled", False)
+        conf.setdefault("min_price", 0.0)
+        conf.setdefault("min_pct", MIN_PCT)
+        conf.setdefault("min_rating", 0.0)
+        conf.setdefault("require_rating", False)
+        conf.setdefault("pid_re", r"^\S+$")
+    if only:
+        unknown = [k for k in only if k not in stores]
+        if unknown:
+            raise FetchError(f"Unknown store(s): {', '.join(unknown)}")
+        chosen = {k: stores[k] for k in only}
+    else:
+        chosen = {k: v for k, v in stores.items() if v["enabled"]}
+    for key, conf in chosen.items():
+        if not isinstance(conf.get("pos"), int):
+            raise FetchError(
+                f"Store '{key}' has no BuyHatke pos id. Run "
+                "`python3 scripts/fetch_deals.py --discover` and put the id "
+                "in scripts/stores.json."
+            )
+        if not conf.get("url"):
+            raise FetchError(f"Store '{key}' has no product 'url' template")
+    return chosen
+
+
+def fetch_deals_page(
+    store: dict | None, page: int, cat_ids: list[int] | None = None
+) -> list[dict]:
+    params: dict[str, str] = {
+        "sortBy": "perc",
+        "sortType": "DESC",
+        "type": "0",
+        "page": str(page),
+        "country": "India",
+        "countryCode": "IN",
+    }
+    if store is not None:  # None = every store (used by --discover)
+        params["posList"] = json.dumps([store["pos"]], separators=(",", ":"))
+    if cat_ids:
+        params["catId"] = json.dumps(cat_ids, separators=(",", ":"))
+    url = DEALS_URL + "?" + urllib.parse.urlencode(params)
+    payload = http_get_json(url)
+    if payload.get("status") != 1:
+        raise FetchError(
+            f"BuyHatke returned status={payload.get('status')} "
+            f"msg={payload.get('msg')!r} for {url}"
+        )
+    data = payload.get("data") or []
+    if not isinstance(data, list):
+        raise FetchError(f"Unexpected deals payload shape: {type(data)}")
+    return data
+
+
+def product_url(store: dict, pid: str) -> str | None:
+    if pid and re.match(store["pid_re"], pid):
+        return store["url"].format(pid=pid)
+    return None
+
+
+def normalize(row: dict, store: dict) -> dict | None:
+    try:
+        price = float(row["price"])
+        avg = float(row["avg"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    pct = percent_below(price, avg)
+    if pct is None:
+        return None
+    pid = str(row.get("PID") or "")
+    rating, rating_count, rating_found = parse_rating(row)
+    brand_raw = row.get("brand") or None
+    if isinstance(brand_raw, str):
+        brand_raw = brand_raw.strip() or None
+        if brand_raw and brand_raw.lower() in FAKE_BRANDS:
+            brand_raw = None
+    name = row.get("prod") or ""
+    prod_search = row.get("prodSearch") or ""
+    return {
+        "name": name,
+        "pid": pid,
+        "current_price_inr": round(price, 2),
+        "buyhatke_avg_inr": round(avg, 2),
+        "percent_below_avg": round(pct, 1),
+        "in_stock": row.get("oos") == 0,
+        "rating": rating,
+        "rating_count": rating_count,
+        "rating_found": rating_found,
+        "brand": brand_raw,
+        "subcategory": extract_subcategory(name, prod_search, row.get("brand")),
+        "url": product_url(store, pid),
+    }
+
+
+def qualifies(item: dict, counts: Counter, store: dict) -> bool:
+    if not item or not item["in_stock"]:
+        counts["oos_or_bad"] += 1
+        return False
+    if item["percent_below_avg"] < store["min_pct"]:
+        counts["low_pct"] += 1
+        return False
+    if item["current_price_inr"] < store["min_price"]:
+        counts["low_price"] += 1
+        return False
+    if not item["rating_found"] or item["rating"] is None:
+        if store["require_rating"]:
+            counts["no_rating"] += 1
+            return False
+        return True
+    if item["rating"] < store["min_rating"]:
+        counts["low_rating"] += 1
+        return False
+    return True
+
+
+def item_key(item: dict) -> str:
+    return str(item.get("pid") or "")
+
+
 def scan_feed(
     *,
+    store: dict,
     label: str,
     cat_ids: list[int] | None,
     max_pages: int,
     sleep_s: float,
     stop_under_min_pct: bool,
 ) -> dict:
+    """Page through one feed. A bad page is skipped; only the first page
+    failing (blocked) or several in a row ends the feed early."""
     raw_count = 0
     pages = 0
     qualifying: list[dict] = []
@@ -412,24 +486,38 @@ def scan_feed(
     last_max: float | None = None
     last_min: float | None = None
     stop_reason = "hit page cap"
-    page_stats: list[dict] = []
+    page_errors = 0
+    consecutive = 0
 
     for page in range(1, max_pages + 1):
-        batch = fetch_deals_page(page, cat_ids=cat_ids)
+        try:
+            batch = fetch_deals_page(store, page, cat_ids=cat_ids)
+            consecutive = 0
+        except FetchError as e:
+            if page == 1 and not qualifying:
+                raise  # blocked or broken from the start: nothing to salvage
+            page_errors += 1
+            consecutive += 1
+            print(f"  {label} page {page} skipped: {e}", file=sys.stderr, flush=True)
+            if consecutive >= MAX_CONSECUTIVE_PAGE_ERRORS:
+                stop_reason = f"{consecutive} page errors in a row"
+                break
+            time.sleep(sleep_s * 2)
+            continue
         pages = page
         raw_count += len(batch)
         max_p, min_p = page_perc_range(batch)
         last_max, last_min = max_p, min_p
         amazon_rows = 0
         for row in batch:
-            if row.get("pos") != AMAZON_POS:
+            if row.get("pos") != store["pos"]:
                 continue
             amazon_rows += 1
-            item = normalize(row)
+            item = normalize(row, store)
             if not item:
                 counts["oos_or_bad"] += 1
                 continue
-            if not qualifies(item, counts):
+            if not qualifies(item, counts, store):
                 continue
             key = item_key(item)
             if not key or key in seen:
@@ -438,18 +526,9 @@ def scan_feed(
             seen.add(key)
             qualifying.append(item)
 
-        page_stats.append(
-            {
-                "page": page,
-                "rows": len(batch),
-                "amazon": amazon_rows,
-                "max_perc": max_p,
-                "min_perc": min_p,
-            }
-        )
         print(
             f"  {label} page {page}: {len(batch)} rows, "
-            f"{amazon_rows} Amazon, perc {min_p}–{max_p}, "
+            f"{amazon_rows} {store['name']}, perc {min_p}-{max_p}, "
             f"{len(qualifying)} qualifying so far",
             flush=True,
         )
@@ -457,8 +536,8 @@ def scan_feed(
         if len(batch) == 0:
             stop_reason = "empty page"
             break
-        if stop_under_min_pct and max_p is not None and max_p < MIN_PCT:
-            stop_reason = f"page {page} max perc {max_p} < {MIN_PCT}"
+        if stop_under_min_pct and max_p is not None and max_p < store["min_pct"]:
+            stop_reason = f"page {page} max perc {max_p} < {store['min_pct']}"
             break
         if page < max_pages:
             time.sleep(sleep_s)
@@ -472,23 +551,15 @@ def scan_feed(
         "qualifying": qualifying,
         "counts": dict(counts),
         "stop_reason": stop_reason,
+        "page_errors": page_errors,
         "last_page_perc": {"max": last_max, "min": last_min},
-        "page_stats": page_stats,
     }
 
 
-def pick_category(names: list[str]) -> str:
-    if not names:
-        return "Other"
-    unique = list(dict.fromkeys(names))
-    unique.sort(key=lambda n: (SPECIFICITY_INDEX.get(n, 1000), n))
-    return unique[0]
-
-
-def site_item(item: dict, category: str, subcategory: str | None) -> dict:
+def site_item(item: dict, store_key: str, category: str, subcategory: str | None) -> dict:
     return {
+        "store": store_key,
         "name": item["name"],
-        "asin": item["asin"],
         "pid": item["pid"],
         "current_price_inr": item["current_price_inr"],
         "buyhatke_avg_inr": item["buyhatke_avg_inr"],
@@ -498,172 +569,182 @@ def site_item(item: dict, category: str, subcategory: str | None) -> dict:
         "brand": item.get("brand"),
         "category": category,
         "subcategory": subcategory,
-        "amazon_url": item["amazon_url"]
-        or (f"https://www.amazon.in/dp/{item['asin']}" if item.get("asin") else None),
+        "url": item["url"],
     }
 
 
-def write_atomic(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    # Validate before replacing any existing file.
-    parsed = json.loads(text)
-    if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
-        raise FetchError("Refusing to write invalid deals payload")
-    fd, tmp_name = tempfile.mkstemp(
-        prefix="deals.", suffix=".json.tmp", dir=str(path.parent)
-    )
-    tmp_path = Path(tmp_name)
+def scrape_store(key: str, store: dict, args: argparse.Namespace) -> dict:
+    """Fetch one store. Returns {"items": [...], "meta": {...}}."""
+    print(f"=== {store['name']} (pos {store['pos']}) ===", flush=True)
+    problems: list[str] = []
+
+    tops: list[dict] = []
     try:
-        with open(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        tmp_path.replace(path)
-    except Exception:
+        tops = load_top_categories()
+        print(f"  {len(tops)} top-level categories", flush=True)
+    except FetchError as e:
+        problems.append(f"categories unavailable: {e}")
+        print(f"  WARNING {problems[-1]}", file=sys.stderr, flush=True)
+
+    all_scan = scan_feed(
+        store=store,
+        label="all-deals",
+        cat_ids=None,
+        max_pages=args.max_pages_all,
+        sleep_s=args.sleep,
+        stop_under_min_pct=False,
+    )
+    print(
+        f"  all-deals done: {len(all_scan['qualifying'])} qualifying, "
+        f"{all_scan['stop_reason']}",
+        flush=True,
+    )
+    if all_scan["page_errors"]:
+        problems.append(f"all-deals skipped {all_scan['page_errors']} bad page(s)")
+
+    cat_scans: list[dict] = []
+    for i, cat in enumerate(tops, 1):
+        print(f"  category {i}/{len(tops)}: {cat['name']} ({cat['id']})", flush=True)
         try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+            scan = scan_feed(
+                store=store,
+                label=cat["name"],
+                cat_ids=[cat["id"]],
+                max_pages=args.max_pages_cat,
+                sleep_s=args.sleep,
+                stop_under_min_pct=True,
+            )
+        except FetchError as e:
+            problems.append(f"category {cat['name']} failed: {e}")
+            print(f"  WARNING {problems[-1]}", file=sys.stderr, flush=True)
+            continue
+        if scan["page_errors"]:
+            problems.append(f"category {cat['name']} skipped {scan['page_errors']} page(s)")
+        scan["category_name"] = cat["name"]
+        cat_scans.append(scan)
+        time.sleep(max(0.2, args.sleep * 0.5))
 
-
-def build_payload(
-    *,
-    all_scan: dict,
-    cat_scans: list[dict],
-    tops: list[dict],
-    started: datetime,
-    finished: datetime,
-    sleep_s: float,
-) -> dict:
-    # Key -> item from all-deals, and key -> list of category names from feeds.
-    all_by_key: dict[str, dict] = {}
-    for item in all_scan["qualifying"]:
-        all_by_key[item_key(item)] = item
-
+    all_by_key = {item_key(i): i for i in all_scan["qualifying"]}
     cat_by_key: dict[str, dict] = {}
     cats_for_key: dict[str, list[str]] = {}
     sub_for_key: dict[str, str] = {}
     for scan in cat_scans:
         name = scan["category_name"]
         for item in scan["qualifying"]:
-            key = item_key(item)
-            cats_for_key.setdefault(key, [])
-            if name not in cats_for_key[key]:
-                cats_for_key[key].append(name)
-            # Prefer the first subcategory we saw; later scans may differ.
-            if key not in cat_by_key:
-                cat_by_key[key] = item
-            if item.get("subcategory") and key not in sub_for_key:
-                sub_for_key[key] = item["subcategory"]
-
-    all_keys = set(all_by_key)
-    cat_keys = set(cat_by_key)
-    union_keys = all_keys | cat_keys
+            k = item_key(item)
+            names = cats_for_key.setdefault(k, [])
+            if name not in names:
+                names.append(name)
+            cat_by_key.setdefault(k, item)
+            if item.get("subcategory") and k not in sub_for_key:
+                sub_for_key[k] = item["subcategory"]
 
     items: list[dict] = []
-    multi = 0
-    for key in union_keys:
-        names = cats_for_key.get(key) or []
-        if len(names) > 1:
-            multi += 1
-        category = pick_category(names)
-        source = all_by_key.get(key) or cat_by_key[key]
-        # Category-feed subcategory is more reliable than all-deals (usually none).
-        sub = sub_for_key.get(key)
-        if category == "Other":
-            sub = None
-        items.append(site_item(source, category, sub))
+    for k in set(all_by_key) | set(cat_by_key):
+        category = pick_category(cats_for_key.get(k) or [])
+        source = all_by_key.get(k) or cat_by_key[k]
+        sub = None if category == "Other" else sub_for_key.get(k)
+        items.append(site_item(source, key, category, sub))
+    items.sort(key=lambda x: (-x["percent_below_avg"], x["current_price_inr"], x["name"] or ""))
 
-    items.sort(
-        key=lambda x: (-x["percent_below_avg"], x["current_price_inr"], x["name"] or "")
-    )
-
-    category_counts = Counter(i["category"] for i in items)
-    few = sum(1 for i in items if (i.get("rating_count") or 0) < 20)
-    no_asin = sum(1 for i in items if not i.get("asin"))
-    only_all = len(all_keys - cat_keys)
-    only_cat = len(cat_keys - all_keys)
-    in_both = len(all_keys & cat_keys)
-
-    cat_summaries = []
-    for scan in cat_scans:
-        cat_summaries.append(
-            {
-                "id": scan["category_id"],
-                "name": scan["category_name"],
-                "pages": scan["pages"],
-                "raw_count": scan["raw_count"],
-                "qualifying": len(scan["qualifying"]),
-                "stop_reason": scan["stop_reason"],
-                "counts": scan["counts"],
-                "last_page_perc": scan["last_page_perc"],
-            }
-        )
-
-    last = all_scan["last_page_perc"]
-    meta = {
-        "fetched_at": format_ist(finished),
-        "fetched_at_range": f"{format_ist(started)} – {format_ist(finished)}",
-        "timezone": "Asia/Calcutta",
-        "store": "Amazon.in",
-        "source_all_deals": (
-            f"{DEALS_URL}?sortBy=perc&sortType=DESC&type=0"
-            f"&country=India&countryCode=IN&posList=[63]"
-        ),
-        "source_categories": (
-            f"{CATS_URL}?countryCode=IN&countryName=India"
-        ),
-        "rules": {
-            "in_stock": True,
-            "min_price_inr": MIN_PRICE,
-            "min_percent_below_avg": MIN_PCT,
-            "min_rating": MIN_RATING,
-            "exclude_unrated": True,
-            "deduped_by": "ASIN or PID",
+    counts = Counter(i["category"] for i in items)
+    return {
+        "items": items,
+        "meta": {
+            "name": store["name"],
+            "qualifying": len(items),
+            "category_counts": dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+            "rules": {
+                "in_stock": True,
+                "min_price_inr": store["min_price"],
+                "min_percent_below_avg": store["min_pct"],
+                "min_rating": store["min_rating"] if store["require_rating"] else None,
+                "deduped_by": "product id",
+            },
+            "all_deals_pages": all_scan["pages"],
+            "problems": problems,
         },
-        "avg_definition": (
-            "BuyHatke's history average (`avg`), not a strict 30-day mean. "
-            "A drop of 80% or more can come from an inflated average rather "
-            "than a typical selling price."
-        ),
-        "all_deals_scan": {
-            "pages": all_scan["pages"],
-            "raw_count": all_scan["raw_count"],
-            "qualifying": len(all_scan["qualifying"]),
-            "excluded_no_rating": all_scan["counts"].get("no_rating", 0),
-            "excluded_low_rating": all_scan["counts"].get("low_rating", 0),
-            "stop_reason": all_scan["stop_reason"],
-            "last_page_perc_range": [last["min"], last["max"]],
-        },
-        "category_scans": cat_summaries,
-        "top_categories": tops,
-        "merge": {
-            "union_qualifying": len(items),
-            "in_both": in_both,
-            "only_all_deals": only_all,
-            "only_category_feeds": only_cat,
-            "other_not_in_any_filter": category_counts.get("Other", 0),
-            "multi_category_assigned_by_specificity": multi,
-            "specificity_order": SPECIFICITY_ORDER,
-        },
-        "qualifying": len(items),
-        "few_reviews_under_20": few,
-        "no_asin": no_asin,
-        "category_counts": dict(
-            sorted(category_counts.items(), key=lambda kv: (-kv[1], kv[0]))
-        ),
-        "sleep_seconds": sleep_s,
     }
-    return {"meta": meta, "items": items}
+
+
+def write_atomic(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    parsed = json.loads(text)  # validate before replacing any existing file
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
+        raise FetchError("Refusing to write invalid deals payload")
+    fd, tmp_name = tempfile.mkstemp(prefix="deals.", suffix=".json.tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with open(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        tmp_path.replace(path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def load_existing(path: Path) -> dict:
+    """Last good file, upgraded from the old Amazon-only layout if needed."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"meta": {}, "items": []}
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return {"meta": {}, "items": []}
+    meta = data.get("meta") or {}
+    if "stores" not in meta:  # old format: everything was Amazon.in
+        for it in data["items"]:
+            it.setdefault("store", "amazon")
+            it.setdefault("url", it.get("amazon_url"))
+            for old in ("amazon_url", "asin"):
+                it.pop(old, None)
+        meta = {
+            "stores": {
+                "amazon": {
+                    "name": "Amazon.in",
+                    "status": "ok",
+                    "fetched_at": meta.get("fetched_at"),
+                    "qualifying": len(data["items"]),
+                    "category_counts": meta.get("category_counts", {}),
+                }
+            }
+        }
+    return {"meta": meta, "items": data["items"]}
+
+
+def discover(args: argparse.Namespace) -> int:
+    """Print which BuyHatke store ids ('pos') exist, to fill stores.json."""
+    print(f"Scanning {args.discover_pages} pages of the all-stores feed...", flush=True)
+    seen: dict[int, list[dict]] = {}
+    first_row: dict | None = None
+    try:
+        for page in range(1, args.discover_pages + 1):
+            for row in fetch_deals_page(None, page):
+                first_row = first_row or row
+                seen.setdefault(row.get("pos"), []).append(row)
+            time.sleep(args.sleep)
+    except FetchError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        if not seen:
+            return 1
+    print("\nFields in one row:", ", ".join(sorted(first_row or {})))
+    for pos, rows in sorted(seen.items(), key=lambda kv: -len(kv[1])):
+        print(f"\npos {pos}: {len(rows)} rows")
+        for row in rows[:3]:
+            links = [str(v)[:90] for v in row.values() if isinstance(v, str) and "http" in v]
+            print(f"   PID={row.get('PID')!r}  {str(row.get('prod'))[:60]!r}  {links[:1]}")
+    print(
+        "\nPick the pos whose products are from the store you want, then add it "
+        "to scripts/stores.json (see README)."
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument(
-        "--out",
-        default=str(DEFAULT_OUT),
-        help="Path to write deals.json (default: data/deals.json next to this repo)",
-    )
+    parser.add_argument("--out", default=str(DEFAULT_OUT), help="Where to write deals.json")
+    parser.add_argument("--stores", help="Comma-separated store keys (default: all enabled)")
     parser.add_argument("--max-pages-all", type=int, default=DEFAULT_MAX_PAGES_ALL)
     parser.add_argument("--max-pages-cat", type=int, default=DEFAULT_MAX_PAGES_CAT)
     parser.add_argument("--sleep", type=float, default=DEFAULT_SLEEP)
@@ -672,106 +753,95 @@ def main(argv: list[str] | None = None) -> int:
         type=int,
         default=DEFAULT_MIN_ITEMS,
         help=(
-            "If fewer than this many items qualify, exit non-zero and do not "
-            f"overwrite an existing deals.json (default {DEFAULT_MIN_ITEMS})"
+            "A store with fewer qualifying items than this keeps its previous "
+            f"list (default {DEFAULT_MIN_ITEMS})"
         ),
     )
+    parser.add_argument("--discover", action="store_true", help="List BuyHatke store ids and exit")
+    parser.add_argument("--discover-pages", type=int, default=6)
     args = parser.parse_args(argv)
     out = Path(args.out)
 
-    started = ist_now()
-    print(f"Starting fetch at {format_ist(started)}", flush=True)
+    if args.discover:
+        return discover(args)
 
     try:
-        print("Loading BuyHatke top-level categories…", flush=True)
-        tops = load_top_categories()
-        print(f"  {len(tops)} top-level categories", flush=True)
-        for cat in tops:
-            print(f"    {cat['id']:5}  {cat['name']}", flush=True)
-
-        print(
-            f"Scanning all-deals feed (up to {args.max_pages_all} pages)…",
-            flush=True,
-        )
-        all_scan = scan_feed(
-            label="all-deals",
-            cat_ids=None,
-            max_pages=args.max_pages_all,
-            sleep_s=args.sleep,
-            stop_under_min_pct=False,
-        )
-        print(
-            f"  all-deals done: {len(all_scan['qualifying'])} qualifying, "
-            f"{all_scan['stop_reason']}",
-            flush=True,
-        )
-
-        cat_scans: list[dict] = []
-        for i, cat in enumerate(tops, 1):
-            print(
-                f"Scanning category {i}/{len(tops)}: {cat['name']} ({cat['id']})…",
-                flush=True,
-            )
-            scan = scan_feed(
-                label=cat["name"],
-                cat_ids=[cat["id"]],
-                max_pages=args.max_pages_cat,
-                sleep_s=args.sleep,
-                stop_under_min_pct=True,
-            )
-            scan["category_id"] = cat["id"]
-            scan["category_name"] = cat["name"]
-            cat_scans.append(scan)
-            print(
-                f"  {cat['name']} done: {len(scan['qualifying'])} qualifying, "
-                f"{scan['stop_reason']}",
-                flush=True,
-            )
-            # Small extra pause between categories.
-            time.sleep(max(0.2, args.sleep * 0.5))
-
-        finished = ist_now()
-        payload = build_payload(
-            all_scan=all_scan,
-            cat_scans=cat_scans,
-            tops=tops,
-            started=started,
-            finished=finished,
-            sleep_s=args.sleep,
-        )
+        stores = load_stores(args.stores.split(",") if args.stores else None)
     except FetchError as e:
         print(f"ERROR: {e}", file=sys.stderr)
-        print(
-            "Existing deals.json was not modified.",
-            file=sys.stderr,
-        )
-        return 1
-    except Exception as e:
-        print(f"ERROR: unexpected failure: {e}", file=sys.stderr)
-        print("Existing deals.json was not modified.", file=sys.stderr)
         return 1
 
-    n = len(payload["items"])
-    if n < args.min_items:
-        print(
-            f"ERROR: only {n} qualifying items (minimum {args.min_items}). "
-            "Existing deals.json was not modified.",
-            file=sys.stderr,
-        )
-        return 2
+    started = ist_now()
+    print(f"Starting fetch at {format_ist(started)} for: {', '.join(stores)}", flush=True)
+    existing = load_existing(out)
+    old_stores = existing["meta"].get("stores", {})
 
+    new_items: list[dict] = []
+    store_meta: dict[str, dict] = {}
+    updated = 0
+    for key, store in stores.items():
+        status = "ok"
+        error = None
+        try:
+            result = scrape_store(key, store, args)
+            n = len(result["items"])
+            if n < args.min_items:
+                raise FetchError(f"only {n} qualifying items (minimum {args.min_items})")
+        except FetchError as e:
+            error = str(e)
+        except Exception as e:  # never let one store take the others down
+            error = f"unexpected failure: {e}"
+        if error is None:
+            updated += 1
+            if result["meta"]["problems"]:
+                status = "partial"
+            new_items += result["items"]
+            store_meta[key] = {
+                **result["meta"],
+                "status": status,
+                "fetched_at": format_ist(ist_now()),
+            }
+        else:
+            print(f"ERROR [{key}]: {error}. Keeping the previous list.", file=sys.stderr)
+            kept = [i for i in existing["items"] if i.get("store") == key]
+            new_items += kept
+            prev = old_stores.get(key, {"name": store["name"]})
+            store_meta[key] = {**prev, "status": "stale", "error": error, "qualifying": len(kept)}
+
+    # Stores that were in the old file but are not being fetched this run.
+    for key, prev in old_stores.items():
+        if key not in store_meta:
+            store_meta[key] = prev
+            new_items += [i for i in existing["items"] if i.get("store") == key]
+
+    if updated == 0:
+        print("ERROR: no store could be refreshed. deals.json was not modified.", file=sys.stderr)
+        return 1
+
+    finished = ist_now()
+    payload = {
+        "meta": {
+            "fetched_at": format_ist(finished),
+            "fetched_at_iso": finished.isoformat(timespec="seconds"),
+            "timezone": "Asia/Calcutta",
+            "avg_definition": (
+                "BuyHatke's history average (`avg`), not a strict 30-day mean. "
+                "A drop of 80% or more can come from an inflated average rather "
+                "than a typical selling price."
+            ),
+            "stores": store_meta,
+        },
+        "items": new_items,
+    }
     try:
         write_atomic(out, payload)
     except Exception as e:
         print(f"ERROR: failed to write {out}: {e}", file=sys.stderr)
         return 1
 
-    elapsed = (finished - started).total_seconds()
-    print(
-        f"Wrote {n} deals to {out} in {elapsed:.1f}s "
-        f"({payload['meta']['category_counts']})",
-        flush=True,
-    )
+    secs = (finished - started).total_seconds()
+    summary = ", ".join(f"{k}: {m.get('qualifying', 0)} ({m['status']})" for k, m in store_meta.items())
+    print(f"Wrote {len(new_items)} deals to {out} in {secs:.0f}s [{summary}]", flush=True)
     return 0
 
 

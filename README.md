@@ -50,9 +50,25 @@ You only need GitHub’s website. You do not need Git, a terminal, or to give an
 
 The Action also runs every day at 9:00 AM IST (`cron: '30 3 * * *'`). You can start a refresh any time from the Actions tab with **Run workflow**.
 
-## If a daily refresh fails
+## How refreshing works
 
-BuyHatke sits behind Cloudflare and sometimes blocks requests from GitHub-hosted runners (often an HTTP 403). The fetch script then exits without overwriting `data/deals.json`, and the site keeps the last good list. Check the failed run in the Actions tab for the error. The bundled snapshot (or the last successful refresh) stays live.
+BuyHatke blocks GitHub's servers, so the GitHub Action usually cannot fetch deals. It still rebuilds and deploys the site from whatever is in `data/deals.json`. Fresh data comes from your Mac:
+
+```bash
+./scripts/install_mac_schedule.sh
+```
+
+This installs a background job that runs `refresh.sh` every hour and at login. `refresh.sh` does nothing if today's data is already in, so a Mac that was asleep at 9 AM catches up when it wakes. Check `refresh.log` if the data looks old. The site also shows a yellow warning when the list is 2 or more days old.
+
+A fetch skips bad pages instead of failing, and each store is fetched separately. If a store fails, its previous list is kept.
+
+## Adding Myntra (or another store)
+
+1. Run `python3 scripts/fetch_deals.py --discover` on your Mac. It prints each BuyHatke store id (`pos`) with sample products.
+2. In `scripts/stores.json`, put the Myntra id in `pos` and set `enabled` to `true`.
+3. Run `./refresh.sh --force`. A store picker appears on the site once there is more than one store.
+
+Other stores work the same way: add an entry with its `pos`, a product `url` template and a `pid_re`.
 
 ## What’s in this folder
 
@@ -61,7 +77,9 @@ BuyHatke sits behind Cloudflare and sometimes blocks requests from GitHub-hosted
 | `index.html`, `styles.css`, `app.js` | The website (no build step) |
 | `data/deals.json` | The deals list the site loads |
 | `scripts/fetch_deals.py` | Fetches fresh deals from BuyHatke (Python 3 standard library only) |
-| `.github/workflows/refresh.yml` | Daily refresh + GitHub Pages deploy |
+| `scripts/stores.json` | Store settings (Myntra etc.) |
+| `refresh.sh`, `scripts/install_mac_schedule.sh` | Mac refresh job and its installer |
+| `.github/workflows/refresh.yml` | Site deploy to GitHub Pages |
 | `workflow-refresh.yml` | A visible copy of that workflow, for the fallback in step 3 |
 
 To preview on your computer, from this folder run:
@@ -78,4 +96,4 @@ To run the fetch yourself:
 python3 scripts/fetch_deals.py --out data/deals.json
 ```
 
-If the fetch fails or returns fewer than 100 qualifying items, the existing `data/deals.json` is left unchanged.
+If a store returns fewer than 100 qualifying items, its existing deals are kept.
