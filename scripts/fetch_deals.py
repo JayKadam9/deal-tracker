@@ -439,6 +439,8 @@ def normalize(row: dict, store: dict) -> dict | None:
         "brand": brand_raw,
         "subcategory": extract_subcategory(name, prod_search, row.get("brand")),
         "url": product_url(store, pid),
+        "image": (row.get("image") or "").strip() or None,
+        "checked_at": row.get("updated_at") or None,  # when BuyHatke last saw this price
     }
 
 
@@ -570,6 +572,8 @@ def site_item(item: dict, store_key: str, category: str, subcategory: str | None
         "category": category,
         "subcategory": subcategory,
         "url": item["url"],
+        "image": item.get("image"),
+        "checked_at": item.get("checked_at"),
     }
 
 
@@ -813,6 +817,21 @@ def main(argv: list[str] | None = None) -> int:
         if key not in store_meta:
             store_meta[key] = prev
             new_items += [i for i in existing["items"] if i.get("store") == key]
+
+    # Remember when each deal was first listed here and its previous price, so
+    # the site can show "New" and "Dropped again" badges.
+    today = ist_now().date().isoformat()
+    old_by_key = {(i.get("store"), str(i.get("pid"))): i for i in existing["items"]}
+    had_old = bool(old_by_key)
+    for item in new_items:
+        old = old_by_key.get((item.get("store"), str(item.get("pid"))))
+        if old is None:
+            # Everything is "new" on the very first run, so leave it unmarked.
+            item.setdefault("first_seen", today if had_old else None)
+        else:
+            item["first_seen"] = old.get("first_seen")
+            if old.get("current_price_inr") is not None and old is not item:
+                item["prev_price_inr"] = old.get("current_price_inr")
 
     if updated == 0:
         print("ERROR: no store could be refreshed. deals.json was not modified.", file=sys.stderr)

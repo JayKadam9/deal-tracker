@@ -57,10 +57,7 @@ jobs:
         run: echo "::notice::GitHub could not fetch deals (BuyHatke blocks it). Deploying the last data/deals.json."
 
       - name: Prepare site folder
-        run: |
-          mkdir -p _site/data
-          cp index.html styles.css app.js _site/
-          cp data/deals.json _site/data/
+        run: python3 scripts/build_site.py
 
       - uses: actions/configure-pages@v5
 

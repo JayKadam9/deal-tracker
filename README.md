@@ -89,10 +89,11 @@ Each entry needs a `pos`, a product `url` template and a `pid_re` (the shape of 
 To preview on your computer, from this folder run:
 
 ```bash
-python3 -m http.server 8000
+python3 scripts/build_site.py
+python3 -m http.server 8000 -d _site
 ```
 
-Then open `http://localhost:8000`. Opening `index.html` as a file (`file://`) will not load the JSON.
+Then open `http://localhost:8000`. `build_site.py` splits `data/deals.json` into one small file per store in `_site/data/`, so the page only downloads the store being viewed.
 
 To run the fetch yourself:
 

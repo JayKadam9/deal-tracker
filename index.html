@@ -2,121 +2,172 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta
       name="description"
-      content="Daily price-drop deals from Indian stores, at least 10% below BuyHatke's historical average, grouped by category."
+      content="Daily price drops from Amazon.in, Flipkart, Myntra and Ajio: products selling at least 10% below their usual price."
     />
-    <title>Price-drop deals</title>
+    <meta name="theme-color" content="#f6f5f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)" />
+    <title>Pricedrop · Daily deals below their usual price</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,680&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fraunces:opsz,wght@9..144,600&display=swap"
       rel="stylesheet"
     />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%231c1917'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-size='16' fill='%23f4efe6'%3E%E2%82%B9%3C/text%3E%3C/svg%3E" />
-    <link rel="stylesheet" href="styles.css?v=2" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect rx='8' width='32' height='32' fill='%23111214'/%3E%3Cpath d='M9 11l7 10 7-10' fill='none' stroke='%2334d399' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="styles.css?v=3" />
   </head>
   <body>
-    <a class="skip-link" href="#deals">Skip to deals</a>
-    <header class="site-header">
-      <div class="wrap header-inner">
-        <div>
-          <p class="eyebrow" id="eyebrow">BuyHatke price history</p>
-          <h1>Price-drop deals</h1>
-        </div>
-        <p class="fetched" id="fetched-at">Loading…</p>
+    <a class="skip-link" href="#results">Skip to deals</a>
+
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="./" aria-label="Pricedrop home">
+          <svg viewBox="0 0 32 32" aria-hidden="true"><rect rx="8" width="32" height="32"/><path d="M9 11l7 10 7-10"/></svg>
+          <span>Pricedrop</span>
+        </a>
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <span class="visually-hidden">Search deals</span>
+          <input id="search" type="search" placeholder="Search products or brands" autocomplete="off" enterkeyhint="search" />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <p class="updated" id="updated">Loading…</p>
       </div>
+      <nav class="stores" aria-label="Store">
+        <div class="stores-inner" id="stores"></div>
+      </nav>
     </header>
 
-    <main class="wrap">
-      <p class="stale" id="stale" role="status" hidden></p>
-      <section class="intro" aria-labelledby="intro-heading">
-        <h2 id="intro-heading" class="visually-hidden">About this list</h2>
-        <p class="lede" id="lede"></p>
-        <p class="note" id="avg-note">
-          The average is BuyHatke’s history average, not a strict 30-day
-          mean. A drop of 80% or more can come from an inflated average
-          rather than a typical selling price.
-        </p>
-        <ul class="metrics" id="metrics"></ul>
-      </section>
+    <div class="notice" id="stale" role="status" hidden></div>
 
-      <section class="bars-section" aria-labelledby="bars-heading">
-        <h2 id="bars-heading">Deals by category</h2>
-        <p class="caption">
-          Counts before the filters below. “Other” is the residual group for
-          deals BuyHatke did not place in a named category.
-        </p>
-        <div class="bars" id="bars" role="list"></div>
-      </section>
-
-      <section class="filters" aria-label="Filters" id="filters">
-        <div class="filters-grid">
-          <label class="field" id="store-field" hidden>
-            <span>Store</span>
-            <select id="store"></select>
-          </label>
-          <label class="field">
-            <span>Category</span>
-            <select id="category"></select>
-          </label>
-          <label class="field">
-            <span>Sort</span>
-            <select id="sort">
-              <option value="drop">% below (high to low)</option>
-              <option value="priceLow">Price (low to high)</option>
-              <option value="priceHigh">Price (high to low)</option>
-              <option value="rating">Rating (high to low)</option>
-              <option value="reviews">Reviews (high to low)</option>
-            </select>
-          </label>
-          <label class="field field-search">
-            <span>Search</span>
-            <input
-              id="search"
-              type="search"
-              placeholder="Product, brand, or subcategory"
-              autocomplete="off"
-            />
-          </label>
+    <div class="layout">
+      <aside class="filters" id="filters" aria-label="Filters">
+        <div class="filters-head">
+          <h2>Filters</h2>
+          <button type="button" class="link" id="clear-all">Clear all</button>
+          <button type="button" class="icon-btn close-filters" id="close-filters" aria-label="Close filters">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
         </div>
-        <div class="filters-row">
-          <label class="toggle">
-            <input type="checkbox" id="hide-few" />
-            <span>Hide items with fewer than 20 reviews</span>
-          </label>
-          <label class="toggle">
-            <input type="checkbox" id="hide-sus" checked />
-            <span>Hide suspicious drops (80% or more)</span>
-          </label>
-          <label class="toggle">
-            <input type="checkbox" id="group-variants" checked />
-            <span>Combine size and colour variants</span>
-          </label>
-          <button type="button" class="reset" id="reset">Reset filters</button>
+        <div class="filters-body">
+          <section class="fgroup">
+            <h3>Category</h3>
+            <ul class="catlist collapsed" id="categories"></ul>
+            <button type="button" class="link" id="cats-more" hidden>Show all categories</button>
+          </section>
+
+          <section class="fgroup" id="gender-group">
+            <h3>For</h3>
+            <div class="chips" id="genders"></div>
+          </section>
+
+          <section class="fgroup">
+            <h3>Price</h3>
+            <div class="price-inputs">
+              <label><span>Min ₹</span><input id="price-min" type="number" inputmode="numeric" min="0" step="100" placeholder="0" /></label>
+              <span class="dash" aria-hidden="true">–</span>
+              <label><span>Max ₹</span><input id="price-max" type="number" inputmode="numeric" min="0" step="100" placeholder="Any" /></label>
+            </div>
+            <div class="chips small" id="price-presets"></div>
+          </section>
+
+          <section class="fgroup">
+            <h3>Below usual price</h3>
+            <div class="chips" id="discounts"></div>
+          </section>
+
+          <section class="fgroup">
+            <h3>Rating</h3>
+            <div class="chips" id="ratings"></div>
+          </section>
+
+          <section class="fgroup">
+            <h3>Brand</h3>
+            <input id="brand-search" class="brand-search" type="search" placeholder="Find a brand" autocomplete="off" />
+            <ul class="checklist" id="brands"></ul>
+            <button type="button" class="link" id="brands-more" hidden>Show more brands</button>
+          </section>
+
+          <section class="fgroup">
+            <h3>Show only</h3>
+            <label class="switch"><input type="checkbox" id="only-new" /><span>New today</span></label>
+            <label class="switch"><input type="checkbox" id="only-dropped" /><span>Cheaper than last update</span></label>
+            <label class="switch"><input type="checkbox" id="only-fresh" /><span>Price checked in the last 24 h</span><small>Less chance it has sold out</small></label>
+          </section>
+
+          <section class="fgroup">
+            <h3>Quality</h3>
+            <label class="switch"><input type="checkbox" id="hide-sus" checked /><span>Hide drops of 80% or more</span><small>These often come from an inflated average</small></label>
+            <label class="switch"><input type="checkbox" id="hide-few" /><span>Hide items with under 20 reviews</span></label>
+            <label class="switch"><input type="checkbox" id="group-variants" checked /><span>Combine size and colour variants</span></label>
+          </section>
         </div>
-        <p class="status" id="status" aria-live="polite"></p>
-      </section>
+        <div class="filters-foot">
+          <button type="button" class="btn primary" id="apply-filters">Show <span id="apply-count">0</span> deals</button>
+        </div>
+      </aside>
+      <div class="scrim" id="scrim" hidden></div>
 
-      <div id="error" class="error" hidden></div>
-      <div id="deals"></div>
-    </main>
+      <main class="results" id="results">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <button type="button" class="btn ghost open-filters" id="open-filters">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+              Filters <span class="badge" id="filter-count" hidden></span>
+            </button>
+            <h1 class="count" id="count" aria-live="polite">Loading deals…</h1>
+          </div>
+          <div class="toolbar-right">
+            <label class="select">
+              <span class="visually-hidden">Sort by</span>
+              <select id="sort">
+                <option value="drop">Biggest drop</option>
+                <option value="save">Biggest saving (₹)</option>
+                <option value="priceLow">Price: low to high</option>
+                <option value="priceHigh">Price: high to low</option>
+                <option value="rating">Top rated</option>
+                <option value="reviews">Most reviewed</option>
+                <option value="new">Newest first</option>
+              </select>
+            </label>
+            <div class="view-toggle" role="group" aria-label="Layout">
+              <button type="button" id="view-grid" aria-pressed="true" title="Grid">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+                <span class="visually-hidden">Grid</span>
+              </button>
+              <button type="button" id="view-list" aria-pressed="false" title="List">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+                <span class="visually-hidden">List</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="active-chips" id="active-chips"></div>
 
-    <button type="button" class="to-top" id="to-top" hidden>
-      Back to top
+        <div id="error" class="error" hidden></div>
+        <div id="deals" class="grid"></div>
+        <div class="more" id="more" hidden>
+          <button type="button" class="btn" id="load-more">Show more</button>
+        </div>
+        <div id="sentinel" aria-hidden="true"></div>
+      </main>
+    </div>
+
+    <button type="button" class="to-top" id="to-top" aria-label="Back to top" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
     </button>
 
     <footer class="site-footer">
-      <div class="wrap">
-        <p>
-          Prices and averages come from BuyHatke’s public deals feed. Product
-          links go to the store. This is an independent tracker, not
-          affiliated with Amazon, Myntra or BuyHatke.
-        </p>
-      </div>
+      <p>
+        “Usual price” is BuyHatke’s price-history average, not a strict 30-day mean.
+        Prices change often: check the store before you buy. Independent tracker,
+        not affiliated with Amazon, Flipkart, Myntra, Ajio or BuyHatke.
+      </p>
     </footer>
 
-    <script src="app.js?v=2" defer></script>
+    <script src="app.js?v=3" defer></script>
   </body>
 </html>
