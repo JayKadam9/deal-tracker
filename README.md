@@ -58,7 +58,7 @@ BuyHatke blocks GitHub's servers, so the GitHub Action usually cannot fetch deal
 ./scripts/install_mac_schedule.sh
 ```
 
-This installs a background job that runs `refresh.sh` every hour and at login. `refresh.sh` does nothing if today's data is already in, so a Mac that was asleep at 9 AM catches up when it wakes. Check `refresh.log` if the data looks old. The site also shows a yellow warning when the list is 2 or more days old.
+This installs a background job that runs `refresh.sh` every hour and at login. `refresh.sh` fetches when the data is 4 or more hours old, so the site updates about 6 times a day, and a Mac that was asleep catches up when it wakes. Check `refresh.log` if the data looks old. The site also shows a yellow warning when the list is 2 or more days old.
 
 A fetch skips bad pages instead of failing, and each store is fetched separately. If a store fails, its previous list is kept.
 

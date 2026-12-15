@@ -1,6 +1,7 @@
 #!/bin/bash
 # Fetch fresh deals on this Mac and push them to GitHub.
-# Safe to run as often as you like: it does nothing if today's data is in.
+# Safe to run as often as you like: it does nothing if the data is under
+# 4 hours old (MAX_AGE_HOURS below).
 #   ./refresh.sh          normal run
 #   ./refresh.sh --force  fetch even if already fresh today
 cd "$(dirname "$0")" || exit 1
@@ -22,14 +23,15 @@ if [ "$1" != "--force" ] && python3 - <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
 ist = timezone(timedelta(hours=5, minutes=30))
+MAX_AGE_HOURS = 3.75  # the hourly job then refreshes every ~4 hours
 try:
     m = json.load(open("data/deals.json"))["meta"]
-    d = datetime.fromisoformat(m["fetched_at_iso"]).astimezone(ist).date()
-    sys.exit(0 if d == datetime.now(ist).date() else 1)
+    age = datetime.now(ist) - datetime.fromisoformat(m["fetched_at_iso"])
+    sys.exit(0 if age < timedelta(hours=MAX_AGE_HOURS) else 1)
 except Exception:
     sys.exit(1)
 PY
-then echo "already fresh today"; exit 0; fi
+then echo "data is under 4 hours old"; exit 0; fi
 
 python3 scripts/fetch_deals.py --out data/deals.json || { echo "fetch failed"; exit 1; }
 
