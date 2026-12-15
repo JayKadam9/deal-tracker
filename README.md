@@ -62,13 +62,17 @@ This installs a background job that runs `refresh.sh` every hour and at login. `
 
 A fetch skips bad pages instead of failing, and each store is fetched separately. If a store fails, its previous list is kept.
 
-## Adding Myntra (or another store)
+## Stores
+
+Amazon.in, Flipkart, Myntra and Ajio are on. Pick a store from the menu at the top of the site. Settings live in `scripts/stores.json`.
+
+To add another store:
 
 1. Run `python3 scripts/fetch_deals.py --discover` on your Mac. It prints each BuyHatke store id (`pos`) with sample products.
-2. In `scripts/stores.json`, put the Myntra id in `pos` and set `enabled` to `true`.
-3. Run `./refresh.sh --force`. A store picker appears on the site once there is more than one store.
+2. Add an entry to `scripts/stores.json` with that `pos`, and set `enabled` to `true`.
+3. Run `./refresh.sh --force`.
 
-Other stores work the same way: add an entry with its `pos`, a product `url` template and a `pid_re`.
+Each entry needs a `pos`, a product `url` template and a `pid_re` (the shape of the store's product id).
 
 ## What’s in this folder
 

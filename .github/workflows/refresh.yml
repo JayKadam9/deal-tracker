@@ -18,27 +18,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  refresh-and-deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 30
+    outputs:
+      artifact: github-pages-${{ github.run_attempt }}
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - name: Fetch today's deals
+      # BuyHatke usually blocks GitHub's servers, so this often fails. That is
+      # fine: the Mac job (refresh.sh) pushes fresh data, and the site is
+      # rebuilt from whatever data/deals.json holds.
+      - name: Try to fetch today's deals
         id: fetch
         continue-on-error: true
         run: python3 scripts/fetch_deals.py --out data/deals.json
-        # The script exits non-zero without overwriting data/deals.json if
-        # BuyHatke blocks the runner or too few items qualify. The last
-        # good list stays in the repo and is still deployed below.
 
       - name: Commit deals.json if it changed
         if: steps.fetch.outcome == 'success'
@@ -49,29 +47,55 @@ jobs:
           if git diff --staged --quiet; then
             echo "No change to data/deals.json"
           else
-            git commit -m "Refresh Amazon.in deals ($(date -u +%Y-%m-%d))"
+            git commit -m "Refresh deals ($(date -u +%Y-%m-%d))"
+            git pull --rebase -q || true
             git push
           fi
 
-      - name: Warn if the fetch failed
+      - name: Note if the fetch failed
         if: steps.fetch.outcome != 'success'
-        run: |
-          echo "::warning::Deal fetch failed or returned too few items. Deploying the last good data/deals.json."
+        run: echo "::notice::GitHub could not fetch deals (BuyHatke blocks it). Deploying the last data/deals.json."
 
-      - name: Prepare Pages artifact
+      - name: Prepare site folder
         run: |
           mkdir -p _site/data
           cp index.html styles.css app.js _site/
           cp data/deals.json _site/data/
 
-      - name: Configure Pages
-        uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v5
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+      # A unique name per attempt: re-running a failed run otherwise leaves
+      # two "github-pages" artifacts and the deploy refuses both.
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
+          name: github-pages-${{ github.run_attempt }}
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.final.outputs.page_url || steps.first.outputs.page_url }}
+    steps:
+      # Deploys sometimes fail with "No artifacts named github-pages" even
+      # though the build uploaded one. Waiting a bit and trying once more
+      # fixes it.
       - name: Deploy to GitHub Pages
-        id: deployment
+        id: first
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}
+
+      - name: Wait before retrying
+        if: steps.first.outcome != 'success'
+        run: sleep 30
+
+      - name: Deploy to GitHub Pages (retry)
+        id: final
+        if: steps.first.outcome != 'success'
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}

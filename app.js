@@ -304,8 +304,9 @@
     for (const [key, info] of Object.entries(meta.stores || {})) storeNames[key] = info.name || key;
     const storeKeys = Array.from(new Set(allItems.map((d) => d.store)));
     for (const key of storeKeys) storeNames[key] = storeNames[key] || (key === "amazon" ? "Amazon.in" : key);
-    // Biggest store first.
-    storeKeys.sort((a, b) => allItems.filter((d) => d.store === b).length - allItems.filter((d) => d.store === a).length);
+    // Amazon.in first (the default), then biggest store first.
+    const storeSize = (k) => allItems.filter((d) => d.store === k).length;
+    storeKeys.sort((a, b) => (b === "amazon") - (a === "amazon") || storeSize(b) - storeSize(a));
 
     const zone = meta.timezone || "Asia/Calcutta";
     const when = meta.fetched_at || "";

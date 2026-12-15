@@ -1,13 +1,36 @@
 {
-  "_help": "Add or switch on stores here. Run: python3 scripts/fetch_deals.py --discover, find the pos number whose products are from the store, put it in 'pos', set enabled to true.",
+  "_help": "Add or switch on stores here. Run: python3 scripts/fetch_deals.py --discover to list BuyHatke store ids (pos). Amazon.in (pos 63) is built in.",
+  "flipkart": {
+    "name": "Flipkart",
+    "enabled": true,
+    "pos": 2,
+    "pid_re": "^[A-Z0-9]{16}$",
+    "url": "https://www.flipkart.com/product/p/itme?pid={pid}",
+    "min_price": 1000,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0
+  },
   "myntra": {
     "name": "Myntra",
-    "enabled": false,
-    "pos": null,
+    "enabled": true,
+    "pos": 111,
     "pid_re": "^[0-9]{5,12}$",
     "url": "https://www.myntra.com/{pid}",
     "min_price": 500,
     "min_pct": 10,
-    "require_rating": false
+    "require_rating": false,
+    "min_rating": 4.0
+  },
+  "ajio": {
+    "name": "Ajio",
+    "enabled": true,
+    "pos": 2191,
+    "pid_re": "^[0-9]+_[a-z0-9]+$",
+    "url": "https://www.ajio.com/p/{pid}",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0
   }
 }

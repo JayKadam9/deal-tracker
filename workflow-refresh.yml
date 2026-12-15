@@ -21,6 +21,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      artifact: github-pages-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v5
 
@@ -62,9 +64,12 @@ jobs:
 
       - uses: actions/configure-pages@v5
 
+      # A unique name per attempt: re-running a failed run otherwise leaves
+      # two "github-pages" artifacts and the deploy refuses both.
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
+          name: github-pages-${{ github.run_attempt }}
 
   deploy:
     needs: build
@@ -81,6 +86,8 @@ jobs:
         id: first
         continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}
 
       - name: Wait before retrying
         if: steps.first.outcome != 'success'
@@ -90,3 +97,5 @@ jobs:
         id: final
         if: steps.first.outcome != 'success'
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.build.outputs.artifact }}
