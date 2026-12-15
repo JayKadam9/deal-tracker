@@ -402,10 +402,31 @@ def fetch_deals_page(
     return data
 
 
-def product_url(store: dict, pid: str) -> str | None:
-    if pid and re.match(store["pid_re"], pid):
-        return store["url"].format(pid=pid)
+def buyhatke_url(store: dict, hid: str | None) -> str | None:
+    """BuyHatke's price-history page for a product (has a 'Buy' button)."""
+    if hid and str(hid).isdigit():
+        return f"{BASE}/x-price-in-india-{store['pos']}-{hid}"
     return None
+
+
+def product_url(store: dict, pid: str, name: str = "", hid: str | None = None) -> str | None:
+    """Fill the store's url template. Placeholders: {pid}, {pid0}/{pid1}
+    (pid split on '~'), {name_q} (URL-encoded product name), {hid}
+    (BuyHatke id). Falls back to BuyHatke's page if the id looks wrong."""
+    if pid and re.match(store["pid_re"], pid):
+        parts = pid.split("~") + [""]
+        try:
+            return store["url"].format(
+                pid=pid,
+                pid0=parts[0],
+                pid1=parts[1],
+                name_q=urllib.parse.quote(name or ""),
+                hid=hid or "",
+                pos=store["pos"],
+            )
+        except (KeyError, IndexError):
+            pass
+    return buyhatke_url(store, hid)
 
 
 def normalize(row: dict, store: dict) -> dict | None:
@@ -438,7 +459,7 @@ def normalize(row: dict, store: dict) -> dict | None:
         "rating_found": rating_found,
         "brand": brand_raw,
         "subcategory": extract_subcategory(name, prod_search, row.get("brand")),
-        "url": product_url(store, pid),
+        "url": product_url(store, pid, name, str(row.get("internalPID") or row.get("internal_pid") or "")),
         "image": (row.get("image") or "").strip() or None,
         "checked_at": row.get("updated_at") or None,  # when BuyHatke last saw this price
     }
@@ -789,8 +810,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             result = scrape_store(key, store, args)
             n = len(result["items"])
-            if n < args.min_items:
-                raise FetchError(f"only {n} qualifying items (minimum {args.min_items})")
+            need = int(store.get("min_items", args.min_items))
+            if n < need:
+                raise FetchError(f"only {n} qualifying items (minimum {need})")
         except FetchError as e:
             error = str(e)
         except Exception as e:  # never let one store take the others down
@@ -822,12 +844,12 @@ def main(argv: list[str] | None = None) -> int:
     # the site can show "New" and "Dropped again" badges.
     today = ist_now().date().isoformat()
     old_by_key = {(i.get("store"), str(i.get("pid"))): i for i in existing["items"]}
-    had_old = bool(old_by_key)
+    old_stores_seen = {i.get("store") for i in existing["items"]}
     for item in new_items:
         old = old_by_key.get((item.get("store"), str(item.get("pid"))))
         if old is None:
-            # Everything is "new" on the very first run, so leave it unmarked.
-            item.setdefault("first_seen", today if had_old else None)
+            # A store's first run would mark everything "new", so leave it unmarked.
+            item.setdefault("first_seen", today if item.get("store") in old_stores_seen else None)
         else:
             item["first_seen"] = old.get("first_seen")
             if old.get("current_price_inr") is not None and old is not item:

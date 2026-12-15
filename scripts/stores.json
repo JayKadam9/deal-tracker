@@ -1,5 +1,5 @@
 {
-  "_help": "Add or switch on stores here. Run: python3 scripts/fetch_deals.py --discover to list BuyHatke store ids (pos). Amazon.in (pos 63) is built in.",
+  "_help": "Store settings. Run: python3 scripts/fetch_deals.py --discover to list BuyHatke store ids (pos). url placeholders: {pid}, {pid0}/{pid1} (pid split on ~), {name_q} (product name), {hid} (BuyHatke id). If pid_re does not match, the link goes to BuyHatke's price-history page. min_items: fewer qualifying deals keeps the previous list.",
   "flipkart": {
     "name": "Flipkart",
     "enabled": true,
@@ -32,5 +32,137 @@
     "min_pct": 10,
     "require_rating": false,
     "min_rating": 4.0
+  },
+  "adidas": {
+    "name": "Adidas",
+    "enabled": true,
+    "pos": 2097,
+    "pid_re": "^[A-Z0-9]{6}$",
+    "url": "https://www.adidas.co.in/x/{pid}.html",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 50
+  },
+  "puma": {
+    "name": "Puma",
+    "enabled": true,
+    "pos": 6025,
+    "pid_re": "^[0-9]+~[0-9]+$",
+    "url": "https://in.puma.com/in/en/pd/x/{pid0}?swatch={pid1}",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 50
+  },
+  "lenskart": {
+    "name": "Lenskart",
+    "enabled": true,
+    "pos": 57,
+    "pid_re": "^[a-z0-9-]+\\.html$",
+    "url": "https://www.lenskart.com/{pid}",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 50
+  },
+  "meesho": {
+    "name": "Meesho",
+    "enabled": true,
+    "pos": 7376,
+    "pid_re": "^[a-z0-9]+$",
+    "url": "https://www.meesho.com/s/p/{pid}",
+    "min_price": 300,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 10
+  },
+  "firstcry": {
+    "name": "FirstCry",
+    "enabled": true,
+    "pos": 2265,
+    "pid_re": "^[0-9]+$",
+    "url": "https://www.firstcry.com/a/a/{pid}/product-detail",
+    "min_price": 300,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 10
+  },
+  "tata1mg": {
+    "name": "Tata 1mg",
+    "enabled": true,
+    "pos": 2237,
+    "pid_re": "^[0-9]+$",
+    "url": "https://www.1mg.com/otc/a-otc{pid}",
+    "min_price": 200,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 10
+  },
+  "titan": {
+    "name": "Titan",
+    "enabled": true,
+    "pos": 4492,
+    "pid_re": "^[0-9a-zA-Z]+$",
+    "url": "https://www.titan.co.in/search?q={pid}",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 10
+  },
+  "jiomart": {
+    "name": "JioMart",
+    "enabled": true,
+    "pos": 6660,
+    "pid_re": "^\\S+$",
+    "url": "https://buyhatke.com/x-price-in-india-{pos}-{hid}",
+    "min_price": 300,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 5
+  },
+  "skechers": {
+    "name": "Skechers",
+    "enabled": true,
+    "pos": 6619,
+    "pid_re": "^[0-9A-Z]+-[A-Z0-9]+$",
+    "url": "https://www.skechers.in/{pid}.html",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 10
+  },
+  "tanishq": {
+    "name": "Tanishq",
+    "enabled": true,
+    "pos": 4486,
+    "pid_re": "^[0-9a-z]+$",
+    "url": "https://www.tanishq.co.in/search?q={name_q}",
+    "min_price": 1000,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 5
+  },
+  "souledstore": {
+    "name": "The Souled Store",
+    "enabled": true,
+    "pos": 6165,
+    "pid_re": "^[a-z0-9-]+$",
+    "url": "https://www.thesouledstore.com/product/{pid}",
+    "min_price": 500,
+    "min_pct": 10,
+    "require_rating": false,
+    "min_rating": 4.0,
+    "min_items": 5
   }
 }
