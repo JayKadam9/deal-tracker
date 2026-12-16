@@ -4,6 +4,9 @@
 # 4 hours old (MAX_AGE_HOURS below).
 #   ./refresh.sh          normal run
 #   ./refresh.sh --force  fetch even if already fresh today
+# The braces make bash read the whole file before running it, so editing
+# this script while a refresh is running cannot break that run.
+{
 cd "$(dirname "$0")" || exit 1
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 exec >> refresh.log 2>&1
@@ -16,6 +19,13 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   [ -n "$(find "$LOCK" -maxdepth 0 -mmin +90)" ] && rmdir "$LOCK" && mkdir "$LOCK" || { echo "already running"; exit 0; }
 fi
 trap 'rmdir "$LOCK"' EXIT
+
+# Just after waking, Wi-Fi can take a minute to come back. Wait up to 3 min.
+for i in $(seq 1 18); do
+  curl -sf -o /dev/null --max-time 5 https://github.com && break
+  [ "$i" = 18 ] && { echo "no network"; exit 1; }
+  sleep 10
+done
 
 git pull --rebase --autostash -q || { echo "git pull failed"; exit 1; }
 
@@ -37,6 +47,8 @@ python3 scripts/fetch_deals.py --out data/deals.json || { echo "fetch failed"; e
 
 git add data/deals.json
 git diff --cached --quiet && { echo "no change"; exit 0; }
-git commit -qm "Daily deals refresh $(date '+%d %b %Y')"
+git commit -qm "Deals refresh $(date '+%d %b %Y %H:%M')"
 git push -q || { git pull --rebase -q && git push -q; } || { echo "push failed"; exit 1; }
 echo "done"
+exit
+}

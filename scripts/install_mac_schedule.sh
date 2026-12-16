@@ -1,7 +1,8 @@
 #!/bin/bash
-# Installs a macOS background job that runs refresh.sh every hour and at login.
-# refresh.sh skips the fetch if today's data is already in, so a Mac that was
-# asleep at 9 AM still catches up as soon as it wakes.
+# Installs a macOS background job that runs refresh.sh at the top of every
+# hour and at login. refresh.sh only fetches when the data is 4+ hours old.
+# StartCalendarInterval (not StartInterval) is used on purpose: if the Mac
+# was asleep when a run was due, macOS runs it once as soon as it wakes.
 set -e
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/com.dealtracker.refresh.plist"
@@ -12,7 +13,7 @@ cat > "$PLIST" <<PL
 <plist version="1.0"><dict>
   <key>Label</key><string>com.dealtracker.refresh</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>$REPO/refresh.sh</string></array>
-  <key>StartInterval</key><integer>3600</integer>
+  <key>StartCalendarInterval</key><dict><key>Minute</key><integer>0</integer></dict>
   <key>RunAtLoad</key><true/>
 </dict></plist>
 PL
